@@ -38,13 +38,14 @@ internal data class WeiboPostSnapshot(
     val isTop: Boolean = false,
     val badge: String? = null,
     val isLongText: Boolean = false,
-    val pictures: List<WeiboImageSnapshot> = emptyList(),
     val card: WeiboMediaCardSnapshot? = null,
-    val additionalCards: List<WeiboMediaCardSnapshot> = emptyList(),
+    val attachments: List<WeiboAttachment> = emptyList(),
     val poll: WeiboPollSnapshot? = null,
     val reposted: WeiboPostSnapshot? = null,
     val metrics: WeiboPostMetrics = WeiboPostMetrics(),
 )
+
+internal sealed interface WeiboAttachment
 
 internal data class WeiboImageSnapshot(
     val url: String,
@@ -52,7 +53,7 @@ internal data class WeiboImageSnapshot(
     val height: Int? = null,
     val badge: String? = null,
     val alt: String? = null,
-)
+) : WeiboAttachment
 
 internal data class WeiboPostMetrics(
     val reposts: Long? = null,
@@ -76,7 +77,8 @@ internal data class WeiboMediaCardSnapshot(
     val videoSources: List<WeiboVideoSourceSnapshot> = emptyList(),
     val durationSeconds: Long? = null,
     val url: String? = null,
-)
+    val inlineVideo: Boolean = false,
+) : WeiboAttachment
 
 internal data class WeiboVideoSourceSnapshot(
     val quality: Int,
@@ -221,7 +223,7 @@ internal class UnsupportedWeiboGateway : WeiboGateway {
 
 internal fun WeiboPostSnapshot.findDownloadableVideo(): WeiboMediaCardSnapshot? {
     return sequenceOf(card)
-        .plus(additionalCards.asSequence())
+        .plus(attachments.asSequence().filterIsInstance<WeiboMediaCardSnapshot>())
         .filterNotNull()
         .firstOrNull { media ->
             media.kind == WeiboMediaCardKind.VIDEO && media.selectVideoSource(LinkVideoQuality.AUTO_HIGHEST) != null

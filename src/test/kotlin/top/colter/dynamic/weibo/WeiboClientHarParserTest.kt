@@ -66,7 +66,7 @@ class WeiboClientHarParserTest {
 
         assertTrue(page.posts.isNotEmpty())
         assertTrue(page.posts.any { it.text.isNotBlank() })
-        assertTrue(page.posts.any { it.reposted != null || it.pictures.isNotEmpty() || it.card != null })
+        assertTrue(page.posts.any { it.reposted != null || it.attachments.isNotEmpty() || it.card != null })
     }
 
     @Test
@@ -146,11 +146,11 @@ class WeiboClientHarParserTest {
         val posts = responses.flatMap { client.parseUserTimelineResponse(it).posts }
         val mixed = posts.firstOrNull { it.postId == "R0CcToodL" } ?: return
 
-        assertEquals(3, mixed.pictures.size)
-        assertEquals(1, mixed.additionalCards.size)
-        assertEquals(WeiboMediaCardKind.VIDEO, mixed.additionalCards.single().kind)
-        assertTrue(mixed.additionalCards.single().mediaUrl?.isNotBlank() == true)
-        assertTrue(posts.any { post -> post.pictures.any { it.badge == "GIF" } })
+        assertEquals(3, mixed.attachments.count { it is WeiboImageSnapshot })
+        val video = mixed.attachments.filterIsInstance<WeiboMediaCardSnapshot>().single()
+        assertEquals(WeiboMediaCardKind.VIDEO, video.kind)
+        assertTrue(video.mediaUrl?.isNotBlank() == true)
+        assertTrue(posts.any { post -> post.attachments.any { it is WeiboImageSnapshot && it.badge == "GIF" } })
     }
 
     @Test
@@ -387,7 +387,7 @@ class WeiboClientHarParserTest {
         val page = client.parseFriendTimelineResponse(response)
 
         assertTrue(page.posts.isNotEmpty())
-        assertTrue(page.posts.any { it.pictures.isNotEmpty() || it.card != null })
+        assertTrue(page.posts.any { it.attachments.isNotEmpty() || it.card != null })
     }
 
     @Test

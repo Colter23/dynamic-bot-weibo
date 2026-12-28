@@ -127,7 +127,7 @@ class WeiboDynamicMapperTest {
         val post = testPost(
             rawText = "混合媒体",
             text = "混合媒体",
-            additionalCards = listOf(
+            attachments = listOf(
                 WeiboMediaCardSnapshot(
                     kind = WeiboMediaCardKind.VIDEO,
                     id = "video-1",
@@ -135,9 +135,7 @@ class WeiboDynamicMapperTest {
                     info = "1.2万次观看",
                     coverUrl = "https://example.com/video.jpg",
                     mediaUrl = "https://example.com/video.mp4",
-                )
-            ),
-            pictures = listOf(
+                ),
                 WeiboImageSnapshot(
                     url = "https://example.com/gif.jpg",
                     badge = "GIF",
@@ -152,6 +150,46 @@ class WeiboDynamicMapperTest {
         assertEquals(DynamicMediaCardKind.VIDEO, card.card.kind)
         assertEquals("1.2万次观看", card.card.info)
         assertEquals("GIF", image.images.single().badge)
+    }
+
+    @Test
+    fun `mixed photos and videos keep source order and downloadable video metadata`() {
+        val post = assertNotNull(WeiboClient(WeiboPublisherConfig()).parsePostDetailResponse(
+            """
+            {"idstr":"123", "text":"正文", "pic_ids":["p"],
+             "pic_infos":{"p":{"largest":{"url":"https://example.com/original.jpg"}}},
+             "page_info":{"object_type":"video","object_id":"v","page_title":"微博视频"},
+             "longText":{"mix_media_info":{"items":[
+               {"type":"pic","id":"p","data":{"large":{"url":"https://example.com/preview.jpg"}}},
+               {"type":"video","id":"v","data":{"page_pic":"https://example.com/v.jpg",
+                "media_info":{"kol_title":"正文","duration":29,"playback_list":[
+                  {"meta":{"quality_index":720},"play_info":{"url":"https://example.com/v.mp4"}}]}}},
+               {"type":"pic","data":{"large":{"url":"https://example.com/2.jpg"}}},
+               {"type":"pic","data":{"large":{"url":"https://example.com/3.jpg"}}},
+               {"type":"video","data":{"page_pic":"https://example.com/2.jpg"}}
+             ]}}}
+            """.trimIndent(),
+        ))
+        val blocks = post.mapBlocks()
+        assertEquals(5, blocks.size)
+        assertIs<TextBlock>(blocks[0])
+        assertEquals("https://example.com/original.jpg", assertIs<ImageGridBlock>(blocks[1]).images.single().image.uri)
+        val video = assertIs<MediaCardBlock>(blocks[2]).card
+        assertEquals("inline.video", video.sourceKind)
+        assertEquals(29L, video.durationSeconds)
+        assertEquals("https://example.com/v.mp4", video.mediaUri)
+        assertEquals(video.mediaUri, post.findDownloadableVideo()?.mediaUrl)
+        assertEquals(2, assertIs<ImageGridBlock>(blocks[3]).images.size)
+        assertEquals("inline.video", assertIs<MediaCardBlock>(blocks[4]).sourceKind)
+    }
+
+    @Test
+    fun `page video without a dedicated title is part of the post`() {
+        fun video(media: String) = assertNotNull(WeiboClient(WeiboPublisherConfig()).parsePostDetailResponse(
+            """{"idstr":"1","text":"正文","page_info":{"object_type":"video","page_title":"微博视频","media_info":$media}}""",
+        )).mapBlocks().filterIsInstance<MediaCardBlock>().single()
+        assertEquals("inline.video", video("""{"kol_title":"正文"}""").sourceKind)
+        assertEquals("weibo.page_info:video", video("""{"video_title":"独立投稿"}""").sourceKind)
     }
 
     @Test
@@ -260,9 +298,8 @@ class WeiboDynamicMapperTest {
         regionName: String? = null,
         isTop: Boolean = false,
         badge: String? = null,
-        pictures: List<WeiboImageSnapshot> = emptyList(),
         card: WeiboMediaCardSnapshot? = null,
-        additionalCards: List<WeiboMediaCardSnapshot> = emptyList(),
+        attachments: List<WeiboAttachment> = emptyList(),
         poll: WeiboPollSnapshot? = null,
         reposted: WeiboPostSnapshot? = null,
         metrics: WeiboPostMetrics = WeiboPostMetrics(),
@@ -280,9 +317,8 @@ class WeiboDynamicMapperTest {
             regionName = regionName,
             isTop = isTop,
             badge = badge,
-            pictures = pictures,
             card = card,
-            additionalCards = additionalCards,
+            attachments = attachments,
             poll = poll,
             reposted = reposted,
             metrics = metrics,

@@ -1,5 +1,6 @@
 package top.colter.dynamic.weibo
 
+import top.colter.dynamic.core.data.DynamicBlock
 import top.colter.dynamic.core.data.DynamicContent
 import top.colter.dynamic.core.data.DynamicContentNode
 import top.colter.dynamic.core.data.DynamicContentNodeEmoji
@@ -96,7 +97,7 @@ internal class WeiboDynamicMapper {
         fallbackPublisher: Publisher,
         link: String,
         depth: Int,
-    ): List<top.colter.dynamic.core.data.DynamicBlock> {
+    ): List<DynamicBlock> {
         return buildList {
             buildContent(source)?.let { content ->
                 add(
@@ -107,22 +108,34 @@ internal class WeiboDynamicMapper {
                     )
                 )
             }
-            source.mediaCards().forEach { card ->
-                card.toMediaCardBlock()?.let(::add)
-            }
+            val cards = source.attachments.filterIsInstance<WeiboMediaCardSnapshot>()
+            val page = source.card
+            if (page != null && cards.none { it.sameMedia(page) }) page.toMediaCardBlock()?.let(::add)
             source.poll?.toPollBlock()?.let(::add)
-            source.pictures
-                .mapNotNull { it.toImageItem() }
-                .takeIf { it.isNotEmpty() }
-                ?.let { images ->
-                    add(
-                        ImageGridBlock(
-                            images = images,
-                            link = link,
-                            sourceKind = "weibo.pic",
-                        )
-                    )
+            val images = mutableListOf<ImageItem>()
+            fun flushImages() {
+                if (images.isEmpty()) return
+                add(ImageGridBlock(images.toList(), link = link, sourceKind = "weibo.pic"))
+                images.clear()
+            }
+            for (attachment in source.attachments) {
+                when (attachment) {
+                    is WeiboImageSnapshot -> attachment.toImageItem()?.let(images::add)
+                    is WeiboMediaCardSnapshot -> {
+                        flushImages()
+                        val media = if (page != null && attachment.sameMedia(page)) {
+                            attachment.copy(
+                                coverUrl = attachment.coverUrl ?: page.coverUrl,
+                                mediaUrl = attachment.mediaUrl ?: page.mediaUrl,
+                                durationSeconds = attachment.durationSeconds ?: page.durationSeconds,
+                                url = attachment.url ?: page.url,
+                            )
+                        } else attachment
+                        media.toMediaCardBlock()?.let(::add)
+                    }
                 }
+            }
+            flushImages()
             if (depth < MAX_REPOST_DEPTH) {
                 source.reposted
                     ?.let { map(it, fallbackPublisher, depth + 1) }
@@ -169,7 +182,8 @@ internal class WeiboDynamicMapper {
             },
             card = DynamicMediaCard(
                 kind = resolvedKind,
-                sourceKind = "weibo.page_info:${kind.name.lowercase()}",
+                // 仅绘图时把内嵌视频并入相邻图组，原始 VIDEO 块仍供过滤、下载和消息模板使用。
+                sourceKind = if (inlineVideo) "inline.video" else "weibo.page_info:${kind.name.lowercase()}",
                 id = id,
                 title = resolvedTitle,
                 description = description,
@@ -490,9 +504,9 @@ internal class WeiboDynamicMapper {
         return replace(".0", "")
     }
 
-    private fun WeiboPostSnapshot.mediaCards(): List<WeiboMediaCardSnapshot> {
-        return (listOfNotNull(card) + additionalCards)
-            .distinctBy { it.id ?: it.url ?: it.title }
+    private fun WeiboMediaCardSnapshot.sameMedia(other: WeiboMediaCardSnapshot): Boolean {
+        return kind == other.kind && (id != null && id == other.id || url != null && url == other.url ||
+            mediaUrl != null && mediaUrl == other.mediaUrl)
     }
 
     private fun String?.toLabel(kind: DynamicLabelKind, sourceKey: String): DynamicLabel? {

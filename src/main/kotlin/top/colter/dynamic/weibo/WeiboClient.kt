@@ -1172,9 +1172,8 @@ internal class WeiboClient(
             isTop = boolean("isTop") ?: long("isTop")?.let { it != 0L } ?: false,
             badge = obj("title")?.string("text")?.toPlainWeiboText(),
             isLongText = boolean("isLongText") ?: false,
-            pictures = toPictures(),
             card = pageInfo?.toMediaCard(),
-            additionalCards = toMixedMediaCards(),
+            attachments = toAttachments(),
             poll = pageInfo?.toPoll(),
             reposted = if (depth < MAX_REPOST_DEPTH) {
                 obj("retweeted_status")?.toPostSnapshot(depth + 1)
@@ -1189,42 +1188,38 @@ internal class WeiboClient(
         )
     }
 
-    private fun JsonObject.toPictures(): List<WeiboImageSnapshot> {
-        return (toPicInfoPictures() + toMixedPictures()).distinctBy { it.url }
-    }
+    private fun JsonObject.toAttachments(): List<WeiboAttachment> = buildList {
+        val longText = obj("longText")
+        val picInfos = obj("pic_infos") ?: longText?.obj("pic_infos")
+        val mixed = obj("mix_media_info")?.array("items").orEmpty().ifEmpty {
+            longText?.obj("mix_media_info")?.array("items").orEmpty()
+        }
+        val seenIds = mutableSetOf<String>()
+        val seenUrls = mutableSetOf<String>()
+        fun addPicture(id: String?, data: JsonObject?) {
+            val picture = id?.let { picInfos?.obj(it)?.toPicture(it) } ?: data?.toPicture(id) ?: return
+            if (id != null && !seenIds.add(id)) return
+            if (seenUrls.add(picture.url)) add(picture)
+        }
 
-    private fun JsonObject.toPicInfoPictures(): List<WeiboImageSnapshot> {
-        val picInfos = obj("pic_infos") ?: return emptyList()
+        // 混排列表决定图、视频的位置，pic_infos 优先提供原图，未列入混排的图片在末尾补齐。
+        for (item in mixed) {
+            val root = item.asObject() ?: continue
+            val type = root.string("type")
+            val id = root.string("id")
+            val data = root.obj("data")
+            if (type == "pic") {
+                addPicture(id, data)
+            } else {
+                data?.toMediaCard(type, id)?.let(::add)
+            }
+        }
         val orderedIds = array("pic_ids")
             .mapNotNull { it.asPrimitive()?.contentOrNull }
             .filter { it.isNotBlank() }
-        return if (orderedIds.isNotEmpty()) {
-            orderedIds.mapNotNull { id -> picInfos.obj(id)?.toPicture(id) }
-        } else {
-            picInfos.values.mapNotNull { it.asObject()?.toPicture(null) }
+        for (id in orderedIds.ifEmpty { picInfos?.keys.orEmpty().toList() }) {
+            if (id !in seenIds) addPicture(id, null)
         }
-    }
-
-    private fun JsonObject.toMixedPictures(): List<WeiboImageSnapshot> {
-        return obj("mix_media_info")
-            ?.array("items")
-            ?.mapNotNull { item ->
-                val root = item.asObject() ?: return@mapNotNull null
-                if (root.string("type") != "pic") return@mapNotNull null
-                root.obj("data")?.toPicture(root.string("id"))
-            }
-            .orEmpty()
-    }
-
-    private fun JsonObject.toMixedMediaCards(): List<WeiboMediaCardSnapshot> {
-        return obj("mix_media_info")
-            ?.array("items")
-            ?.mapNotNull { item ->
-                val root = item.asObject() ?: return@mapNotNull null
-                if (root.string("type") == "pic") return@mapNotNull null
-                root.obj("data")?.toMediaCard()
-            }
-            .orEmpty()
     }
 
     private fun JsonObject.toPicture(picId: String?): WeiboImageSnapshot? {
@@ -1245,23 +1240,25 @@ internal class WeiboClient(
         )
     }
 
-    private fun JsonObject.toMediaCard(): WeiboMediaCardSnapshot? {
+    private fun JsonObject.toMediaCard(mixedType: String? = null, mixedId: String? = null): WeiboMediaCardSnapshot? {
         if (isPollPageInfo()) return null
         val media = obj("media_info")
         val objectType = string("object_type")
         val kind = when {
-            objectType == "video" || media?.string("media_type") == "video" -> WeiboMediaCardKind.VIDEO
+            mixedType == "video" || objectType == "video" || media?.string("media_type") == "video" -> WeiboMediaCardKind.VIDEO
             objectType == "article" -> WeiboMediaCardKind.ARTICLE
             objectType == "live" -> WeiboMediaCardKind.LIVE
             objectType == "product" -> WeiboMediaCardKind.PRODUCT
             else -> WeiboMediaCardKind.LINK
         }
+        val videoTitle = media?.string("video_title")?.takeIf { it.isNotBlank() }
         val title = when (kind) {
-            WeiboMediaCardKind.VIDEO -> media?.string("video_title")
+            WeiboMediaCardKind.VIDEO -> videoTitle
                 ?: media?.string("kol_title")
                 ?: string("page_title")
                 ?: string("content1")
                 ?: media?.string("name")
+                ?: "视频"
             WeiboMediaCardKind.ARTICLE -> string("content1")
                 ?: string("page_title")
             WeiboMediaCardKind.LIVE -> string("content2")
@@ -1285,7 +1282,7 @@ internal class WeiboClient(
         val videoSources = media?.videoSources().orEmpty()
         return WeiboMediaCardSnapshot(
             kind = kind,
-            id = string("object_id") ?: string("page_id") ?: media?.string("media_id"),
+            id = string("object_id") ?: string("page_id") ?: media?.string("media_id") ?: mixedId,
             title = title.toPlainWeiboText(),
             description = when (kind) {
                 WeiboMediaCardKind.LIVE -> string("page_title")
@@ -1307,6 +1304,7 @@ internal class WeiboClient(
             videoSources = videoSources,
             durationSeconds = media?.long("duration"),
             url = url,
+            inlineVideo = kind == WeiboMediaCardKind.VIDEO && (mixedType != null || videoTitle == null),
         )
     }
 

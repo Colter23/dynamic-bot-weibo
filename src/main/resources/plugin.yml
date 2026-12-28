@@ -14,5 +14,5 @@ drawAssets:
   - platformId: weibo
     key: logo.wordmark
     kind: LOGO
-    resourcePath: draw/weibo/logo/wordmark.png
-    mimeType: image/png
+    resourcePath: draw/weibo/logo/wordmark.svg
+    mimeType: image/svg+xml
